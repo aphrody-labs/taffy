@@ -641,8 +641,9 @@ fn compute_inner(
     // 2. Compute container width
     let container_outer_width = known_dimensions.width.unwrap_or_else(|| {
         let available_width = available_space.width.maybe_sub(content_box_inset.horizontal_axis_sum());
-        let intrinsic_width = determine_content_based_container_width(tree, &items, available_width)
-            + content_box_inset.horizontal_axis_sum();
+        let intrinsic_width =
+            determine_content_based_container_width(tree, &items, available_width, container_content_box_size)
+                + content_box_inset.horizontal_axis_sum();
         intrinsic_width.maybe_clamp(min_size.width, max_size.width).maybe_max(Some(padding_border_size.width))
     });
 
@@ -1097,6 +1098,7 @@ fn determine_content_based_container_width(
     tree: &mut impl LayoutPartialTree,
     items: &[BlockItem],
     available_width: AvailableSpace,
+    parent_size: Size<Option<f32>>,
 ) -> f32 {
     let available_space = Size { width: available_width, height: AvailableSpace::MinContent };
 
@@ -1110,33 +1112,38 @@ fn determine_content_based_container_width(
             .margin
             .resolve_or_zero(available_space.width.into_option(), |val, basis| tree.calc(val, basis))
             .horizontal_axis_sum();
+        let item_available_width =
+            match resolve_sizing_keyword(item.size_style.width, None, None, |val, basis| tree.calc(val, basis)) {
+                Some(SizingKeywordResolution::Measure(available_width)) => available_width,
+                Some(SizingKeywordResolution::Exact(width)) => AvailableSpace::Definite(width),
+                None => available_space.width.maybe_sub(item_x_margin_sum),
+            };
         let width = known_dimensions.width.unwrap_or_else(|| {
-            let item_available_width =
-                match resolve_sizing_keyword(item.size_style.width, None, None, |val, basis| tree.calc(val, basis)) {
-                    Some(SizingKeywordResolution::Measure(available_width)) => available_width,
-                    Some(SizingKeywordResolution::Exact(width)) => AvailableSpace::Definite(width),
-                    None => available_space.width.maybe_sub(item_x_margin_sum),
-                };
-            let width = tree.measure_child_size(
+            tree.measure_child_size(
                 item.node_id,
                 known_dimensions,
-                Size::NONE,
+                parent_size,
                 Size { width: item_available_width, height: available_space.height },
                 SizingMode::InherentSize,
                 crate::AbsoluteAxis::Horizontal,
                 // Must match the value passed when laying the item out (see `Cache`)
                 if item.is_in_same_bfc { Line::TRUE } else { Line::FALSE },
-            );
-            // The cap is the item's min-content contribution, so its fit-content contribution is
-            // min(max-content, max(cap, available))
-            match (item.min_content_width_cap, item_available_width) {
-                (Some(cap), AvailableSpace::MinContent) => width.min(cap).maybe_max(item.min_size.width),
-                (Some(cap), AvailableSpace::Definite(available)) => {
-                    width.min(cap.max(available)).maybe_max(item.min_size.width)
-                }
-                _ => width,
-            }
+            )
         });
+        // A percentage width also caps a width that the aspect ratio transfers from a definite
+        // height: a specified size overrides the ratio (css-sizing-4 4.1). That lets an inline SVG
+        // chart with a viewBox shrink. Other known widths are not percentage-based, so no cap.
+        let is_capped = known_dimensions.width.is_none() || item.size_style.width.into_raw().uses_percentage();
+        // The cap is the item's min-content contribution, so its fit-content contribution is
+        // min(max-content, max(cap, available))
+        let width = match (item.min_content_width_cap, item_available_width) {
+            _ if !is_capped => width,
+            (Some(cap), AvailableSpace::MinContent) => width.min(cap).maybe_max(item.min_size.width),
+            (Some(cap), AvailableSpace::Definite(available)) => {
+                width.min(cap.max(available)).maybe_max(item.min_size.width)
+            }
+            _ => width,
+        };
 
         let width = f32_max(width, item.padding_border_sum.width) + item_x_margin_sum;
 
