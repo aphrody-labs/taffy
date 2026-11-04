@@ -942,13 +942,19 @@ fn compute_inner(
 }
 
 /// Create a `Vec` of `BlockItem` structs where each item in the `Vec` represents a child of the current node
-#[inline]
+// Kept out of line: inlined, its locals join the frame of the recursive block layout, and on
+// wasm32's 1 MiB stack nested blocks then overflow about 25 levels sooner.
+#[inline(never)]
 fn generate_item_list(
     tree: &impl LayoutBlockContainer,
     node: NodeId,
     node_inner_size: Size<Option<f32>>,
 ) -> Vec<BlockItem> {
-    tree.child_ids(node)
+    // The display:none filter hides the length from the iterator, so an unreserved `Vec` would
+    // grow by doubling: reserve the child count, an upper bound, so a block with many children
+    // allocates once.
+    let mut items = Vec::with_capacity(tree.child_count(node));
+    let children = tree.child_ids(node)
         .map(|child_node_id| (child_node_id, tree.get_block_child_style(child_node_id)))
         .filter(|(_, style)| style.box_generation_mode() != BoxGenerationMode::None)
         .enumerate()
@@ -1043,8 +1049,9 @@ fn generate_item_list(
                 location: None,
                 oof_candidates: OofCandidates::new(),
             }
-        })
-        .collect()
+        });
+    items.extend(children);
+    items
 }
 
 /// Resolve the `stretch` sizing keyword for an item's height style. In the block axis the
