@@ -604,6 +604,11 @@ fn resolve_intrinsic_track_sizes<Tree: LayoutPartialTree>(
         // consider the items in it with a span of 1:
         let batch_span = batch[0].placement(axis).span();
         if !is_flex && batch_span == 1 {
+            // An item's contribution sets its track's growth limit even when it is zero, so start
+            // below any contribution to tell "no item" from "a zero contribution".
+            for track in axis_tracks.iter_mut() {
+                track.growth_limit_planned_increase = f32::NEG_INFINITY;
+            }
             for item in batch.iter_mut() {
                 let track_index = item.placement_indexes(axis).start + 1;
                 let track = &axis_tracks[track_index as usize];
@@ -692,7 +697,7 @@ fn resolve_intrinsic_track_sizes<Tree: LayoutPartialTree>(
             }
 
             for track in axis_tracks.iter_mut() {
-                if track.growth_limit_planned_increase > 0.0 {
+                if track.growth_limit_planned_increase != f32::NEG_INFINITY {
                     track.growth_limit = if track.growth_limit == f32::INFINITY {
                         track.growth_limit_planned_increase
                     } else {
