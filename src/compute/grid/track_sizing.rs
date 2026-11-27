@@ -1097,7 +1097,23 @@ fn distribute_item_space_to_base_size(
             &track_limit,
         );
 
-        // 3. Distribute remaining span beyond limits (if any)
+        // 3. Distribute space to non-affected tracks: space left once the affected tracks reach
+        // their limits goes to the item's other spanned tracks, up to their own limits
+        // (css-grid-2 §12.5.1, w3c/csswg-drafts#3648).
+        let extra_space = if extra_space > THRESHOLD {
+            distribute_space_up_to_limits(
+                extra_space,
+                tracks,
+                |track| !track_is_affected(track),
+                |_| 1.0,
+                get_base_size,
+                |track| track.fit_content_limited_growth_limit(),
+            )
+        } else {
+            extra_space
+        };
+
+        // 4. Distribute remaining span beyond limits (if any)
         if extra_space > THRESHOLD {
             // When accommodating minimum contributions or accommodating min-content contributions:
             //   - any affected track that happens to also have an intrinsic max track sizing function;
@@ -1132,7 +1148,7 @@ fn distribute_item_space_to_base_size(
             );
         }
 
-        // 4. For each affected track, if the track’s item-incurred increase is larger than the track’s planned increase
+        // 5. For each affected track, if the track’s item-incurred increase is larger than the track’s planned increase
         // set the track’s planned increase to that value.
         for track in tracks.iter_mut() {
             if track.item_incurred_increase > track.base_size_planned_increase {
